@@ -1,0 +1,178 @@
+{
+  "artifact": "osint-map",
+  "version": "0.1.0",
+  "generated": "2026-12-16T05:43:06.616Z",
+  "mode": "offline smoke test (all external APIs mocked in their documented response shapes)",
+  "passed": 31,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "boot without page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "globe projection active",
+      "ok": true,
+      "detail": "globe"
+    },
+    {
+      "name": "layer quakes rendered 3+ features",
+      "ok": true,
+      "detail": "got 3 · ok"
+    },
+    {
+      "name": "layer eonet rendered 3+ features",
+      "ok": true,
+      "detail": "got 3 · ok"
+    },
+    {
+      "name": "layer gdacs rendered 1+ features",
+      "ok": true,
+      "detail": "got 1 · ok"
+    },
+    {
+      "name": "layer nws rendered 1+ features",
+      "ok": true,
+      "detail": "got 1 · ok"
+    },
+    {
+      "name": "layer cityweather rendered 100+ features",
+      "ok": true,
+      "detail": "got 104 · ok"
+    },
+    {
+      "name": "layer aqi rendered 100+ features",
+      "ok": true,
+      "detail": "got 104 · ok"
+    },
+    {
+      "name": "layer gdelt rendered 5+ features",
+      "ok": true,
+      "detail": "got 6 · ok"
+    },
+    {
+      "name": "layer ioda rendered 2+ features",
+      "ok": true,
+      "detail": "got 2 · ok"
+    },
+    {
+      "name": "layer aircraft rendered 3+ features",
+      "ok": true,
+      "detail": "got 3 · ok"
+    },
+    {
+      "name": "layer iss rendered 1+ features",
+      "ok": true,
+      "detail": "got 2 · ok"
+    },
+    {
+      "name": "layer stations rendered 2+ features",
+      "ok": true,
+      "detail": "got 2 · ok"
+    },
+    {
+      "name": "layer sats rendered 2+ features",
+      "ok": true,
+      "detail": "got 2 · ok"
+    },
+    {
+      "name": "layer aurora rendered 3+ features",
+      "ok": true,
+      "detail": "got 3 · ok"
+    },
+    {
+      "name": "layer night rendered 1+ features",
+      "ok": true,
+      "detail": "got 1 · ok"
+    },
+    {
+      "name": "raster radar attached",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "raster thermal attached",
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "name": "feed populated (elevated+)",
+      "ok": true,
+      "detail": "12 items"
+    },
+    {
+      "name": "choropleth legend rendered",
+      "ok": true,
+      "detail": "< 62.0M≥ 62.0M≥ 93.0M≥ 124.0M≥ 186.0M≥ 217.0M≥ 248.0Mno data"
+    },
+    {
+      "name": "Kp HUD shows storm level",
+      "ok": true,
+      "detail": "Kp 5.3 G1"
+    },
+    {
+      "name": "click opens feature popup",
+      "ok": true,
+      "detail": "Earthquakes (24h)M6.8 Earthquake80 km E of Sendai, Japan\n    Time2026-"
+    },
+    {
+      "name": "GDELT popup sanitises links",
+      "ok": true,
+      "detail": " News hotspots (GDELT) S. Sudan 1 matching headlines in last 24 h South Sudan clashes disp"
+    },
+    {
+      "name": "GDELT headline geolocation (longest-match, aliases)",
+      "ok": true,
+      "detail": "Russia, S. Sudan, Ukraine, United Kingdom, United States of America, Yemen"
+    },
+    {
+      "name": "GDELT drops javascript: links",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "country dossier compiles",
+      "ok": true,
+      "detail": " Islamic Republic of IranIRN · Asia · Southern Asia Profile Capita"
+    },
+    {
+      "name": "dossier escapes HTML from sources",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sources tab lists all feeds + roadmap",
+      "ok": true,
+      "detail": "32 rows"
+    },
+    {
+      "name": "projection toggles to mercator",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GeoJSON export contains features",
+      "ok": true,
+      "detail": "237 features"
+    },
+    {
+      "name": "no errors after interaction",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "files": {
+    "css/app.css": "ffb186a1d88bf31086387b49b6fb199520b98748a38bb10e49a4fbb07a8bd407",
+    "index.html": "6f92660a2f07eb29df09f964807c238e362f03814968e14307766e4f49bbe3b5",
+    "js/core.js": "9ac831804640271318f73081d8ab8ef0ef207639caadcc74a2dfdd6fe9e5a250",
+    "js/countries.js": "4796e44b64763346596679faa7c2f3b42f74aea7ed356c5692e5a0baf847b1da",
+    "js/data/cities.js": "eaad620721ef6360f8599930672b2492c82d15a97fd563edecf64b7ba1dd26b8",
+    "js/layers/aviation.js": "b549393cf6a68f53012ace095fd2dcfbefe5f20e27b68111c502904d1f12abc0",
+    "js/layers/hazards.js": "03d99e761b10aae6c766e98bdf589a5abb925cf748c489793f83fa8865b8b6fb",
+    "js/layers/intel.js": "3ffff662e8e682b1761a7970ea42a4b0ccb30aa1b50f1847a9c4f91abc4abf59",
+    "js/layers/space.js": "38e2067b966049ae550a21b6719b1b81cfb0aadb63e94b805bad9fc34b6a097c",
+    "js/layers/weather.js": "bdc963cca8d7079d22f507c63356a90b7d7174eee5266d03653d5d2a581c4c36",
+    "js/main.js": "d6f3e2446fcb64994bb02ed430097e53ae3d68dba1aaf28f1ef788659592b7c2"
+  }
+}
