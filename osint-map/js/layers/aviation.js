@@ -1,7 +1,7 @@
-import { fetchData, setHealth, esc, fc, pt, link } from '../core.js';
+import { fetchData, proxyFetch, proxy, setHealth, esc, fc, pt, link } from '../core.js';
 
 const EMERG = { '7500': 'HIJACK', '7600': 'RADIO FAILURE', '7700': 'EMERGENCY' };
-const ALT_COLOR = ['case', ['get', 'emerg'], '#ff1744', ['get', 'ground'], '#9e9e9e',
+const ALT_COLOR = ['case', ['==', ['get', 'isEmerg'], true], '#ff1744', ['==', ['get', 'ground'], true], '#9e9e9e',
   ['interpolate', ['linear'], ['get', 'alt'], 0, '#ffee58', 3000, '#66bb6a', 9000, '#29b6f6', 13000, '#e040fb']];
 
 export const aircraft = {
@@ -17,8 +17,10 @@ export const aircraft = {
     const span = (e - w) * (n - s);
     try {
       const q = span > 20000 ? '' : `?lamin=${s.toFixed(2)}&lomin=${w.toFixed(2)}&lamax=${n.toFixed(2)}&lomax=${e.toFixed(2)}`;
-      const d = await fetchData(this.id, `https://opensky-network.org/api/states/all${q}`);
-      this.via = 'OpenSky';
+      // Through the proxy, OpenSky calls are cached and can use an authenticated API client (higher quota).
+      const d = proxy.info ? await proxyFetch(this.id, 'raw', `/v1/opensky?bbox=${[w, s, e, n].map((x) => x.toFixed(2)).join(',')}`)
+        : await fetchData(this.id, `https://opensky-network.org/api/states/all${q}`);
+      this.via = proxy.info ? 'OpenSky via proxy' : 'OpenSky';
       return this.build((d.states || []).map((s) => ({ hex: s[0], call: (s[1] || '').trim(), country: s[2], lon: s[5], lat: s[6], alt: s[7] ?? s[13], ground: s[8], vel: s[9], track: s[10] ?? 0, vr: s[11], squawk: s[14] })));
     } catch (err) {
       // Fallback: adsb.lol community feed, radius query around the view centre (max 250 nm).
@@ -34,7 +36,7 @@ export const aircraft = {
     for (const a of list) {
       if (a.lon == null || a.lat == null) continue;
       const emerg = EMERG[a.squawk] || null;
-      feats.push(pt(a.lon, a.lat, { ...a, alt: a.alt ?? 0, ground: !!a.ground, emerg }));
+      feats.push(pt(a.lon, a.lat, { ...a, alt: a.alt ?? 0, ground: !!a.ground, emerg, isEmerg: !!emerg }));
       if (emerg) feed.push({ t: Date.now(), title: `SQUAWK ${a.squawk} ${emerg}: ${a.call || a.hex}`, sub: `${a.country || ''} · ${Math.round(a.alt || 0)} m`, lon: a.lon, lat: a.lat, sev: 3 });
     }
     return { data: fc(feats), feed };

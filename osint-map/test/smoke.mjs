@@ -1,5 +1,6 @@
 // Offline smoke test: serves the app, mocks every external API with payloads in the
 // providers' real response shapes, and checks the whole pipeline renders.
+// Run A: direct mode (no proxy). Run B: ?proxy= mode, with the edge proxy's endpoints mocked.
 //   node test/smoke.mjs [path/to/node_modules] [screenshot.png]
 // Needs: playwright, and maplibre-gl@5 + satellite.js@5 installed in the given node_modules.
 import { createRequire } from 'node:module';
@@ -19,8 +20,9 @@ const square = (lon, lat, d = 2) => ({ type: 'Polygon', coordinates: [[[lon - d,
 // Fake but valid-format TLEs (ISS-like elements, checksums not validated by satellite.js).
 const TLE = 'ISS (ZARYA)\n1 25544U 98067A   26350.50000000  .00016717  00000-0  10270-3 0  9005\n2 25544  51.6400 208.9163 0006317  69.9862  25.2906 15.50000000400000\nCSS (TIANHE)\n1 48274U 21035A   26350.50000000  .00020000  00000-0  23000-3 0  9990\n2 48274  41.4700 100.0000 0005000  90.0000 270.0000 15.60000000300000\n';
 
+const extraQuakes = [];
 const MOCKS = [
-  [/earthquake\.usgs\.gov/, () => ({ type: 'FeatureCollection', features: [
+  [/earthquake\.usgs\.gov/, () => ({ type: 'FeatureCollection', features: [...extraQuakes,
     { type: 'Feature', geometry: { type: 'Point', coordinates: [142.3, 38.1, 30] }, properties: { mag: 6.8, place: '80 km E of Sendai, Japan', time: now - 3600e3, url: 'https://earthquake.usgs.gov/x', tsunami: 1, alert: 'yellow', felt: 120 } },
     { type: 'Feature', geometry: { type: 'Point', coordinates: [-117.5, 35.7, 8] }, properties: { mag: 2.1, place: 'Ridgecrest, CA', time: now - 600e3, url: 'https://earthquake.usgs.gov/y', tsunami: 0 } },
     { type: 'Feature', geometry: { type: 'Point', coordinates: [28.9, 41.0, 10] }, properties: { mag: 4.9, place: 'Sea of Marmara, Turkey', time: now - 7200e3, url: 'https://earthquake.usgs.gov/z', tsunami: 0 } }] })],
@@ -51,7 +53,7 @@ const MOCKS = [
   [/celestrak\.org/, () => TLE],
   [/ovation_aurora_latest/, () => ({ 'Forecast Time': iso(now), coordinates: [[10, 67, 40], [200, 65, 12], [100, 68, 1], [350, -70, 25]] })],
   [/noaa-planetary-k-index/, () => [['time_tag', 'Kp', 'a_running', 'station_count'], [iso(now - 3 * 3600e3).slice(0, 19).replace('T', ' '), '5.33', '56', '8']]],
-  [/api\.worldbank\.org/, (u) => [{ page: 1 }, ['USA', 'CHN', 'IND', 'BRA', 'RUS', 'UKR', 'IRN', 'FRA', 'NGA', 'AUS'].map((c, i) => ({ countryiso3code: c, date: '2024', value: (i + 1) * (u.includes('POP') ? 3.1e7 : 4100) }))]],
+  [/api\.worldbank\.org/, (u) => [{ page: 1 }, ['USA', 'CHN', 'IND', 'BRA', 'RUS', 'UKR', 'IRN', 'FRA', 'NGA', 'AUS'].map((c, i) => ({ countryiso3code: c, date: '2024', value: u.includes('ELC') ? (i < 8 ? 100 : 60 + i) : (i + 1) * (u.includes('POP') ? 3.1e7 : 4100) }))]],
   [/restcountries\.com/, () => ({ name: { official: 'Islamic Republic of Iran' }, capital: ['Tehran'], region: 'Asia', subregion: 'Southern Asia', languages: { fas: 'Persian' }, currencies: { IRR: { name: 'Iranian rial', symbol: '﷼' } }, area: 1648195, borders: ['AFG', 'ARM'], flags: { svg: 'https://flagcdn.com/ir.svg' }, timezones: ['UTC+03:30'] })],
   [/wikipedia\.org/, () => ({ extract: 'Iran is a country in West Asia. <script>alert(1)</script>', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Iran' } } })],
   [/nominatim/, () => [{ boundingbox: ['35.5', '35.9', '51.1', '51.6'] }]],
@@ -71,10 +73,14 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 const errors = [], unmocked = new Set();
 page.on('pageerror', (e) => errors.push(e.message));
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+const warnings = [];
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); if (m.type() === 'warning') warnings.push(m.text()); });
 page.on('dialog', (d) => { errors.push('DIALOG (XSS!): ' + d.message()); d.dismiss(); });
 
-await page.route('**/*', async (route) => {
+const proxied = [];
+const PROXY = 'https://proxy.test';
+const mockFor = (u) => { for (const [re, fn] of MOCKS) if (re.test(u)) { const b = fn(u); return { body: typeof b === 'string' ? b : JSON.stringify(b), contentType: typeof b === 'string' ? 'text/plain' : 'application/json' }; } return null; };
+async function handle(route) {
   const u = route.request().url();
   if (u.startsWith(base)) return route.continue();
   const cors = { 'access-control-allow-origin': '*' };
@@ -82,9 +88,27 @@ await page.route('**/*', async (route) => {
   if (u.includes('unpkg.com/satellite.js')) return route.fulfill({ path: path.join(NM, 'satellite.js/dist/satellite.min.js'), headers: cors });
   if (u.includes('natural-earth-vector') && fs.existsSync(NE)) return route.fulfill({ path: NE, headers: { ...cors, 'content-type': 'application/json' } });
   if (/\{z\}|\/\d+\/\d+\/\d+(@2x)?\.(png|jpg)|tile|gibs|flagcdn/.test(u)) return route.fulfill({ body: PNG, contentType: 'image/png', headers: cors });
-  for (const [re, fn] of MOCKS) if (re.test(u)) { const b = fn(u); return route.fulfill({ body: typeof b === 'string' ? b : JSON.stringify(b), contentType: typeof b === 'string' ? 'text/plain' : 'application/json', headers: cors }); }
+  if (u.startsWith(PROXY)) return proxyRoute(route, u, cors);
+  if (/rainviewer/.test(u) && delayRadar) await new Promise((r) => setTimeout(r, 1500));
+  const m = mockFor(u); if (m) return route.fulfill({ ...m, headers: cors });
   unmocked.add(new URL(u).host); return route.abort();
-});
+}
+let delayRadar = false;
+async function proxyRoute(route, u, cors) {
+  const url = new URL(u), j = (b) => route.fulfill({ body: JSON.stringify(b), contentType: 'application/json', headers: cors });
+  proxied.push(url.pathname);
+  if (url.pathname === '/health') return j({ ok: true, version: '0.2.0', feeds: { raw: true, firms: true, acled: true, cfradar: true, opensky_auth: true, ais: true }, raw_hosts: ['earthquake.usgs.gov', 'eonet.gsfc.nasa.gov', 'www.gdacs.org', 'api.gdeltproject.org', 'api.ioda.inetintel.cc.gatech.edu', 'api.wheretheiss.at', 'celestrak.org', 'services.swpc.noaa.gov'] });
+  if (url.pathname === '/v1/raw') { const m = mockFor(url.searchParams.get('u')); return m ? route.fulfill({ ...m, headers: { ...cors, 'x-osint-cache': 'hit' } }) : route.fulfill({ status: 403, body: '{"error":"host not allowed"}', headers: cors }); }
+  if (url.pathname === '/v1/firms') return j({ type: 'FeatureCollection', features: [[150.5, -33.4, 820], [-120.1, 38.2, 35], [36.8, -1.3, 4]].map(([lon, lat, frp]) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { frp, conf: 'h', t: now - 3600e3, sat: 'N20', dn: 'D', bt: 340 } })) });
+  if (url.pathname === '/v1/acled') return j({ type: 'FeatureCollection', features: [
+    { type: 'Feature', geometry: { type: 'Point', coordinates: [25.35, 13.63] }, properties: { id: 'SDN1', date: new Date(now - 2 * 86400e3).toISOString().slice(0, 10), type: 'Battles', sub: 'Armed clash', a1: 'RSF', a2: 'SAF', country: 'Sudan', loc: 'El Fasher', fat: 14, notes: 'Clashes <img src=x onerror=alert(1)>', src: 'Local media' } },
+    { type: 'Feature', geometry: { type: 'Point', coordinates: [2.35, 48.86] }, properties: { id: 'FRA1', date: new Date(now - 86400e3).toISOString().slice(0, 10), type: 'Protests', sub: 'Peaceful protest', a1: 'Protesters', a2: '', country: 'France', loc: 'Paris', fat: 0, notes: '', src: 'AFP' } }] });
+  if (url.pathname === '/v1/cfradar') return j({ outages: [{ id: 'o1', start: new Date(now - 5 * 3600e3).toISOString(), end: null, scope: '', description: 'Government-directed shutdown', cause: 'GOVERNMENT_DIRECTED', type: 'NATIONWIDE', locations: ['IR'], names: ['Iran'], asns: ['AS58224 TCI'], url: 'https://radar.cloudflare.com/x' }] });
+  if (url.pathname === '/v1/opensky') return route.fulfill({ ...mockFor('https://opensky-network.org/api/states/all'), headers: cors });
+  if (url.pathname === '/v1/ais') return j({ type: 'FeatureCollection', features: [[43.3, 12.6, 70, 0, 'EVER TEST'], [43.1, 12.9, 80, 6, 'STUCK TANKER'], [42.9, 13.2, 35, 0, 'WARSHIP']].map(([lon, lat, type, nav, name], i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: { mmsi: 211000000 + i, name, sog: 12, cog: 160, hdg: 158, nav, type, dest: 'SGSIN', call: '', imo: null, t: now - 60e3 } })), meta: { status: 'live', tracked: 3, areas: 1, messages: 9 } });
+  return route.fulfill({ status: 404, body: '{"error":"not found"}', headers: cors });
+}
+await page.route('**/*', handle);
 
 // Enable every layer for the test via saved prefs.
 await page.addInitScript(() => localStorage.setItem('osint.prefs', JSON.stringify({ enabled: ['quakes', 'eonet', 'gdacs', 'nws', 'radar', 'thermal', 'cityweather', 'aqi', 'gdelt', 'ioda', 'aircraft', 'iss', 'stations', 'sats', 'aurora', 'night'], choro: 'SP.POP.TOTL' })));
@@ -153,17 +177,105 @@ check('GeoJSON export contains features', gj.features.length > 200, `${gj.featur
 check('no errors after interaction', errors.length === 0, errors.slice(0, 3).join(' | '));
 if (unmocked.size) console.log('unmocked hosts (aborted):', [...unmocked].join(', '));
 
+// ---- v0.2 regression checks for the PR #1 review findings (run A, direct mode) ----
+check('aircraft color expression evaluates (boolean case conditions)', !warnings.some((w) => /Expected value to be of type boolean/.test(w)), warnings.filter((w) => /boolean/.test(w)).slice(0, 1).join(''));
+await page.selectOption('#choro', 'EG.ELC.ACCS.ZS'); await page.waitForTimeout(1500);
+const fillExpr = await page.evaluate(() => window.__osint.map.getPaintProperty('countries-fill', 'fill-color'));
+const stepStops = JSON.stringify(fillExpr).includes('"step"') ? fillExpr[3].slice(3).filter((_, i) => i % 2 === 0) : [];
+check('choropleth with repeated quantiles: step stops strictly ascending', stepStops.includes(100) && stepStops.every((v, i) => i === 0 || v > stepStops[i - 1]), JSON.stringify(stepStops));
+check('choropleth legend for electricity access', /≥ 100%/.test(await page.textContent('#choro-legend')), (await page.textContent('#choro-legend')).slice(0, 60));
+await page.evaluate(() => document.querySelector('[data-toggle="truecolor"]').click()); await page.waitForTimeout(1200);
+await page.selectOption('#basemap', 'satellite'); await page.waitForTimeout(500);
+const order = await page.evaluate(() => window.__osint.map.getStyle().layers.map((l) => l.id));
+check('basemap switch keeps true-color imagery above the base', order.includes('truecolor') && order.indexOf('base') < order.indexOf('truecolor'), `base@${order.indexOf('base')} truecolor@${order.indexOf('truecolor')}`);
+const keyedA = await page.evaluate(() => Object.fromEntries(['firms', 'acled', 'ais', 'cfradar'].map((id) => [id, window.__osint.health.get(id)?.error || 'none'])));
+await page.evaluate(() => ['firms', 'acled', 'ais', 'cfradar'].forEach((id) => document.querySelector(`[data-toggle="${id}"]`).click())); await page.waitForTimeout(800);
+const keyedA2 = await page.evaluate(() => Object.fromEntries(['firms', 'acled', 'ais', 'cfradar'].map((id) => [id, window.__osint.health.get(id)?.error || 'none'])));
+check('keyed layers without a proxy report "requires the OSINT proxy"', Object.values(keyedA2).every((e) => /requires the OSINT proxy/.test(e)) && keyedA.firms === 'none', JSON.stringify(keyedA2).slice(0, 120));
+check('no errors after v0.2 checks (run A)', errors.length === 0, errors.slice(0, 3).join(' | '));
+await page.close();
+
+// ================= Run B: proxy mode =================
+const pageB = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const errorsB = [];
+pageB.on('pageerror', (e) => errorsB.push(e.message));
+pageB.on('console', (m) => { if (m.type() === 'error') errorsB.push(m.text()); });
+pageB.on('dialog', (d) => { errorsB.push('DIALOG (XSS!): ' + d.message()); d.dismiss(); });
+await pageB.route('**/*', handle);
+delayRadar = true;
+await pageB.addInitScript(() => { if (!sessionStorage.getItem('init')) { sessionStorage.setItem('init', 1); localStorage.clear(); localStorage.setItem('osint.prefs', JSON.stringify({ enabled: ['quakes', 'eonet', 'gdelt', 'ioda', 'aircraft', 'iss', 'stations', 'firms', 'acled', 'cfradar', 'ais'] })); } });
+await pageB.goto(`${base}?proxy=${encodeURIComponent(PROXY)}`);
+await pageB.waitForFunction(() => document.body.classList.contains('ready'), null, { timeout: 30000 });
+await pageB.waitForTimeout(5000);
+const sb = await pageB.evaluate(() => {
+  const { health, layerData, proxy } = window.__osint;
+  return { proxy: proxy.url, feeds: proxy.info?.feeds, h: Object.fromEntries([...health].map(([k, v]) => [k, `${v.status}|${v.via || ''}|${v.error || ''}`])), n: Object.fromEntries([...layerData].map(([k, v]) => [k, v.features.length])), stored: localStorage.getItem('osint.proxy') };
+});
+check('proxy URL taken from ?proxy= and persisted', sb.proxy === PROXY && sb.stored === PROXY, `${sb.proxy} / ${sb.stored}`);
+check('proxy /health probed; keyed feeds advertised', sb.feeds?.firms && sb.feeds?.ais, JSON.stringify(sb.feeds));
+for (const id of ['quakes', 'eonet', 'gdelt', 'ioda', 'iss', 'stations']) check(`run B: ${id} fetched via proxy /v1/raw`, sb.h[id]?.startsWith('ok|proxy'), sb.h[id]);
+check('run B: aircraft via proxy /v1/opensky', sb.h.aircraft?.startsWith('ok|proxy') && sb.n.aircraft === 3 && proxied.includes('/v1/opensky'), `${sb.h.aircraft} n=${sb.n.aircraft}`);
+check('FIRMS points layer (3 detections)', sb.n.firms === 3 && sb.h.firms.startsWith('ok'), `${sb.n.firms} · ${sb.h.firms}`);
+check('ACLED events layer (2 events)', sb.n.acled === 2 && sb.h.acled.startsWith('ok'), `${sb.n.acled} · ${sb.h.acled}`);
+check('Cloudflare Radar outage placed on Iran', sb.n.cfradar === 1 && sb.h.cfradar.startsWith('ok'), `${sb.n.cfradar} · ${sb.h.cfradar}`);
+check('AIS skipped at global zoom (asks to zoom in)', (sb.n.ais ?? 0) === 0 && !proxied.includes('/v1/ais'), `n=${sb.n.ais}`);
+await pageB.evaluate(() => { window.__osint.map.jumpTo({ center: [43.2, 12.9], zoom: 7 }); });
+await pageB.waitForTimeout(800);
+await pageB.evaluate(() => window.__osint.refresh('ais')); await pageB.waitForTimeout(1200);
+const aisN = await pageB.evaluate(() => window.__osint.layerData.get('ais')?.features.length);
+check('AIS vessels load when zoomed to the Red Sea', aisN === 3 && proxied.includes('/v1/ais'), `n=${aisN}`);
+const shipPx = await pageB.evaluate(() => { const m = window.__osint.map, r = m.project([43.1, 12.9]), b = m.getCanvas().getBoundingClientRect(); return [r.x + b.left, r.y + b.top]; });
+await pageB.mouse.click(shipPx[0], shipPx[1]); await pageB.waitForTimeout(500);
+const shipPop = await pageB.textContent('.maplibregl-popup-content').catch(() => '');
+check('ship popup shows name, type and status', /STUCK TANKER/.test(shipPop) && /Tanker/.test(shipPop) && /aground/.test(shipPop), shipPop.slice(0, 80));
+await pageB.selectOption('#feed-window', '604800000'); // ACLED event is 2 days old
+// The feed re-render is debounced; wait for it rather than sleeping a fixed time (software GL can delay timers).
+await pageB.waitForFunction(() => /El Fasher/.test(document.querySelector('#feed').textContent), null, { timeout: 5000 }).catch(() => {});
+const feedB = await pageB.textContent('#feed');
+check('keyed layers feed the live feed', /Armed clash: El Fasher/.test(feedB) && /internet outage: Iran/i.test(feedB) && /Intense fire detection/.test(feedB), ['El Fasher', 'outage: Iran', 'Intense fire'].map((k) => `${k}:${feedB.includes(k)}`).join(' ') + (feedB.includes('El Fasher') ? '' : ' DEBUG ' + JSON.stringify(await pageB.evaluate(() => ({ win: document.querySelector('#feed-window').value, sev: document.querySelector('#feed-sev').value, n: document.querySelectorAll('#feed li').length, acled: window.__osint.layerData.get('acled')?.features.map((f) => [f.properties.t, f.properties.fat]), h: window.__osint.health.get('acled') })))) + ' FEED ' + feedB.slice(0, 400));
+await pageB.evaluate(() => window.__osint.map.jumpTo({ center: [25.35, 13.63], zoom: 6 })); await pageB.waitForTimeout(800);
+const ac = await pageB.evaluate(() => { const m = window.__osint.map, r = m.project([25.35, 13.63]), b = m.getCanvas().getBoundingClientRect(); return [r.x + b.left, r.y + b.top]; });
+await pageB.evaluate(() => document.querySelector('.maplibregl-popup')?.remove());
+await pageB.mouse.click(ac[0], ac[1]); await pageB.waitForTimeout(500);
+const acPop = await pageB.innerHTML('.maplibregl-popup-content').catch(() => '');
+check('ACLED popup escapes event notes', /RSF/.test(acPop) && !acPop.includes('<img'), acPop.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 80));
+
+// Raster race (review finding): enable radar, disable before its metadata arrives.
+// (re-query the checkbox: the row re-renders after each toggle)
+await pageB.evaluate(() => { document.querySelector('[data-toggle="radar"]').click(); setTimeout(() => document.querySelector('[data-toggle="radar"]').click(), 200); });
+await pageB.waitForTimeout(2500);
+const radarState = await pageB.evaluate(() => { const m = window.__osint.map; return m.getLayer('radar') ? m.getLayoutProperty('radar', 'visibility') || 'visible' : 'absent'; });
+check('radar toggled off during load stays hidden', radarState === 'absent' || radarState === 'none', radarState);
+delayRadar = false;
+
+// Alerts: baseline is silent, a genuinely new M7.1 quake fires.
+const before = await pageB.evaluate(() => window.__osint.alerts.log.length);
+extraQuakes.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [-72.6, -38.7, 20] }, properties: { mag: 7.1, place: 'near Temuco, Chile', time: Date.now(), url: 'https://earthquake.usgs.gov/n', tsunami: 1 } });
+await pageB.evaluate(() => window.__osint.refresh('quakes')); await pageB.waitForTimeout(1200);
+const al = await pageB.evaluate(() => ({ log: window.__osint.alerts.log.map((a) => `${a.rule}: ${a.item.title}`), hud: document.querySelector('#hud-alerts').textContent, toast: document.querySelector('#toasts')?.textContent || '' }));
+check('alerts silent for events present at load', before === 0, `${before} at baseline`);
+check('new M7.1 quake fires an alert + toast + HUD count', al.log.length === 1 && /M7\.1/.test(al.log[0]) && al.hud === '1' && /M7\.1/.test(al.toast), al.log.join(' | '));
+await pageB.click('button[data-tab="alerts"]'); await pageB.waitForTimeout(200);
+await pageB.fill('#rule-form input[name=name]', 'Red Sea watch'); await pageB.fill('#rule-form input[name=kw]', 'tanker');
+await pageB.click('#rule-form button'); await pageB.waitForTimeout(200);
+const rules = await pageB.evaluate(() => JSON.parse(localStorage.getItem('osint.alerts')).map((r) => r.name));
+check('alert rule added from the Alerts tab and persisted', rules.includes('Red Sea watch') && rules.length === 4, rules.join(', '));
+await pageB.click('button[data-tab="sources"]'); await pageB.waitForTimeout(300);
+const pbox = await pageB.textContent('#proxy-box');
+check('Sources tab shows proxy connected with feed list', /Connected · proxy v0\.2\.0/.test(pbox) && /✓ firms/.test(pbox), pbox.replace(/\s+/g, ' ').slice(0, 90));
+check('no page errors in proxy mode', errorsB.length === 0, errorsB.slice(0, 3).join(' | '));
+
 if (SHOT) {
-  await page.click('button[data-tab="feed"]');
-  await page.evaluate(() => { document.querySelector('.maplibregl-popup')?.remove(); window.__osint.map.jumpTo({ center: [40, 25], zoom: 1.7 }); });
-  await page.waitForTimeout(2000);
-  await page.screenshot({ path: SHOT });
+  await pageB.click('button[data-tab="feed"]');
+  await pageB.evaluate(() => { document.querySelector('.maplibregl-popup')?.remove(); window.__osint.map.jumpTo({ center: [40, 22], zoom: 1.9 }); });
+  await pageB.waitForTimeout(2000);
+  await pageB.screenshot({ path: SHOT });
 }
 await browser.close(); server.close();
 
-const files = ['index.html', 'css/app.css', ...fs.readdirSync(path.join(ROOT, 'js'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f)].sort();
+const files = ['index.html', 'css/app.css', ...fs.readdirSync(path.join(ROOT, 'js'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f), ...fs.readdirSync(path.join(ROOT, 'proxy/src')).map((f) => 'proxy/src/' + f), 'proxy/wrangler.toml'].sort();
 const receipt = {
-  artifact: 'osint-map', version: '0.1.0', generated: new Date().toISOString(), mode: 'offline smoke test (all external APIs mocked in their documented response shapes)',
+  artifact: 'osint-map', version: '0.2.0', generated: new Date().toISOString(), mode: 'offline smoke test: run A direct, run B via mocked edge proxy (all external APIs mocked in their documented response shapes)',
   passed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, checks: results,
   files: Object.fromEntries(files.map((f) => [f, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, f))).digest('hex')])),
 };

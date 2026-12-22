@@ -13,27 +13,74 @@ export function setHealth(id, patch) {
   emitHealth(id);
 }
 
-/** Fetch with timeout. Records latency/errors against a layer id. */
-export async function fetchData(id, url, { as = 'json', timeout = 25000, headers } = {}) {
+// ---- Optional edge proxy (see proxy/README.md) ----
+// Set with ?proxy=https://your-worker.workers.dev (persisted), or in the Sources tab; ?proxy= (empty) clears it.
+export const proxy = { url: '', info: null, error: null };
+const cleanProxy = (u) => { const s = String(u || '').trim().replace(/\/+$/, ''); try { const x = new URL(s); return /^https?:$/.test(x.protocol) ? x.href.replace(/\/+$/, '') : ''; } catch { return ''; } };
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.has('proxy')) { const v = cleanProxy(q.get('proxy')); v ? localStorage.setItem('osint.proxy', v) : localStorage.removeItem('osint.proxy'); }
+  proxy.url = cleanProxy(localStorage.getItem('osint.proxy'));
+})();
+export function setProxyUrl(u) { proxy.url = cleanProxy(u); proxy.url ? localStorage.setItem('osint.proxy', proxy.url) : localStorage.removeItem('osint.proxy'); proxy.info = null; proxy.error = null; return proxy.url; }
+/** Ask the proxy which feeds it can serve. Never throws. */
+export async function probeProxy(timeout = 6000) {
+  if (!proxy.url) { proxy.info = null; return null; }
+  const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const r = await fetch(`${proxy.url}/health`, { signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    proxy.info = await r.json(); proxy.error = null;
+  } catch (err) { proxy.info = null; proxy.error = err.name === 'AbortError' ? 'timeout' : (err.message === 'Failed to fetch' ? 'unreachable / CORS' : err.message); }
+  finally { clearTimeout(timer); }
+  return proxy.info;
+}
+const viaProxy = (url) => {
+  if (!proxy.info?.raw_hosts) return null;
+  try { const u = new URL(url); return u.protocol === 'https:' && proxy.info.raw_hosts.includes(u.hostname) ? `${proxy.url}/v1/raw?u=${encodeURIComponent(u.href)}` : null; } catch { return null; }
+};
+
+async function timedFetch(url, { as, timeout, headers }) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
-  const t0 = performance.now();
-  const h = health.get(id) || {};
-  setHealth(id, { status: 'loading', url, attempts: (h.attempts || 0) + 1 });
   try {
     const res = await fetch(url, { signal: ctrl.signal, headers });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = as === 'text' ? await res.text() : await res.json();
-    setHealth(id, { status: 'ok', latency: Math.round(performance.now() - t0), lastOk: Date.now(), error: null });
-    return data;
+    if (!res.ok) {
+      let detail = ''; try { detail = (await res.json()).error || ''; } catch { /* not json */ }
+      throw new Error(`HTTP ${res.status}${detail ? ' ' + detail : ''}`);
+    }
+    return as === 'text' ? await res.text() : await res.json();
   } catch (err) {
-    const msg = err.name === 'AbortError' ? 'timeout' : (err.message || String(err));
-    // A TypeError on fetch is almost always CORS or a network block.
-    setHealth(id, { status: 'error', error: msg === 'Failed to fetch' ? 'network/CORS blocked' : msg });
+    if (err.name === 'AbortError') throw new Error('timeout');
+    if (err.message === 'Failed to fetch') throw new Error('network/CORS blocked');
     throw err;
-  } finally {
-    clearTimeout(timer);
+  } finally { clearTimeout(timer); }
+}
+
+/**
+ * Fetch with timeout, recording latency/errors against a layer id.
+ * When a proxy is configured and serves this host, the request goes through it (cached, CORS-safe);
+ * if the proxy fails the browser falls back to the provider directly.
+ */
+export async function fetchData(id, url, { as = 'json', timeout = 25000, headers, direct = false } = {}) {
+  const t0 = performance.now();
+  const h = health.get(id) || {};
+  const pu = direct ? null : viaProxy(url);
+  setHealth(id, { status: 'loading', url, attempts: (h.attempts || 0) + 1 });
+  const ok = (data, via) => { setHealth(id, { status: 'ok', latency: Math.round(performance.now() - t0), lastOk: Date.now(), error: null, via }); return data; };
+  if (pu) {
+    try { return ok(await timedFetch(pu, { as, timeout, headers }), 'proxy'); }
+    catch (err) { setHealth(id, { note: `proxy failed (${err.message}); fetched direct` }); }
   }
+  try { return ok(await timedFetch(url, { as, timeout, headers }), direct && proxy.url && url.startsWith(proxy.url) ? 'proxy' : 'direct'); }
+  catch (err) { setHealth(id, { status: 'error', error: err.message }); throw err; }
+}
+
+/** Keyed feeds that only exist on the proxy (FIRMS, ACLED, AIS, Cloudflare Radar). */
+export async function proxyFetch(id, feed, pathAndQuery, opts = {}) {
+  if (!proxy.url) { setHealth(id, { status: 'error', error: 'requires the OSINT proxy (Sources tab → Proxy)' }); throw new Error('requires proxy'); }
+  if (proxy.info && proxy.info.feeds && !proxy.info.feeds[feed]) { setHealth(id, { status: 'error', error: `proxy has no ${feed} key configured` }); throw new Error(`${feed} not configured`); }
+  return fetchData(id, `${proxy.url}${pathAndQuery}`, { ...opts, direct: true });
 }
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
