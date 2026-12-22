@@ -1,0 +1,25 @@
+# OSINT Globe edge proxy — Cloudflare Workers (free plan is sufficient).
+# Deploy:  npx wrangler deploy
+# Secrets (all optional; each unlocks one feed):
+#   npx wrangler secret put FIRMS_MAP_KEY          # https://firms.modaps.eosdis.nasa.gov/api/map_key/
+#   npx wrangler secret put ACLED_EMAIL            # https://acleddata.com/register/
+#   npx wrangler secret put ACLED_PASSWORD
+#   npx wrangler secret put CF_RADAR_TOKEN         # Cloudflare API token with "Radar: Read"
+#   npx wrangler secret put AISSTREAM_KEY          # https://aisstream.io/apikeys
+#   npx wrangler secret put OPENSKY_CLIENT_ID      # https://opensky-network.org/my-opensky/account (API client)
+#   npx wrangler secret put OPENSKY_CLIENT_SECRET
+name = "osint-globe-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Comma-separated list of origins allowed to call the proxy ("*" = any). Lock this to where you host the map.
+ALLOWED_ORIGINS = "*"
+
+[[durable_objects.bindings]]
+name = "AIS_HUB"
+class_name = "AisHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AisHub"]   # SQLite-backed Durable Objects are available on the Workers free plan

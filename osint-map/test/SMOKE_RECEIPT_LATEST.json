@@ -1,9 +1,9 @@
 {
   "artifact": "osint-map",
-  "version": "0.1.0",
-  "generated": "2026-12-16T05:43:06.616Z",
-  "mode": "offline smoke test (all external APIs mocked in their documented response shapes)",
-  "passed": 31,
+  "version": "0.2.0",
+  "generated": "2026-12-22T06:10:05.575Z",
+  "mode": "offline smoke test: run A direct, run B via mocked edge proxy (all external APIs mocked in their documented response shapes)",
+  "passed": 60,
   "failed": 0,
   "checks": [
     {
@@ -144,7 +144,7 @@
     {
       "name": "sources tab lists all feeds + roadmap",
       "ok": true,
-      "detail": "32 rows"
+      "detail": "34 rows"
     },
     {
       "name": "projection toggles to mercator",
@@ -160,19 +160,169 @@
       "name": "no errors after interaction",
       "ok": true,
       "detail": ""
+    },
+    {
+      "name": "aircraft color expression evaluates (boolean case conditions)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "choropleth with repeated quantiles: step stops strictly ascending",
+      "ok": true,
+      "detail": "[69,100]"
+    },
+    {
+      "name": "choropleth legend for electricity access",
+      "ok": true,
+      "detail": "< 69%≥ 69%≥ 100%no data"
+    },
+    {
+      "name": "basemap switch keeps true-color imagery above the base",
+      "ok": true,
+      "detail": "base@1 truecolor@3"
+    },
+    {
+      "name": "keyed layers without a proxy report \"requires the OSINT proxy\"",
+      "ok": true,
+      "detail": "{\"firms\":\"requires the OSINT proxy (Sources tab → Proxy)\",\"acled\":\"requires the OSINT proxy (Sources tab → Proxy)\",\"ais\""
+    },
+    {
+      "name": "no errors after v0.2 checks (run A)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "proxy URL taken from ?proxy= and persisted",
+      "ok": true,
+      "detail": "https://proxy.test / https://proxy.test"
+    },
+    {
+      "name": "proxy /health probed; keyed feeds advertised",
+      "ok": true,
+      "detail": "{\"raw\":true,\"firms\":true,\"acled\":true,\"cfradar\":true,\"opensky_auth\":true,\"ais\":true}"
+    },
+    {
+      "name": "run B: quakes fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: eonet fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: gdelt fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: ioda fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: iss fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: stations fetched via proxy /v1/raw",
+      "ok": true,
+      "detail": "ok|proxy|"
+    },
+    {
+      "name": "run B: aircraft via proxy /v1/opensky",
+      "ok": true,
+      "detail": "ok|proxy| n=3"
+    },
+    {
+      "name": "FIRMS points layer (3 detections)",
+      "ok": true,
+      "detail": "3 · ok|proxy|"
+    },
+    {
+      "name": "ACLED events layer (2 events)",
+      "ok": true,
+      "detail": "2 · ok|proxy|"
+    },
+    {
+      "name": "Cloudflare Radar outage placed on Iran",
+      "ok": true,
+      "detail": "1 · ok|proxy|"
+    },
+    {
+      "name": "AIS skipped at global zoom (asks to zoom in)",
+      "ok": true,
+      "detail": "n=0"
+    },
+    {
+      "name": "AIS vessels load when zoomed to the Red Sea",
+      "ok": true,
+      "detail": "n=3"
+    },
+    {
+      "name": "ship popup shows name, type and status",
+      "ok": true,
+      "detail": "Ships (AIS live)STUCK TANKERTankerMMSI211000001\n    \n    Speed12.0 knCourse160°\n"
+    },
+    {
+      "name": "keyed layers feed the live feed",
+      "ok": true,
+      "detail": "El Fasher:true outage: Iran:true Intense fire:true FEED \n      Aircraft2s ago\n      SQUAWK 7700 EMERGENCY: BAW9United Kingdom · 11000 m\n      Internet outages9s ago\n      Internet disruption: IranIODA score 52,000,000 · 4 events (24h)\n      Internet outages9s ago\n      Internet disruption: SudanIODA score 210,000 · 1 events (24h)\n      Ships2m ago\n      Vessel aground: STUCK TANKERTanker → SGSIN\n      Earthquakes1h ago\n      M6.8 — 80 km E of Sendai, J"
+    },
+    {
+      "name": "ACLED popup escapes event notes",
+      "ok": true,
+      "detail": " Conflict &amp; protest events (ACLED) Armed clash Battles · 2026-12-20 Location"
+    },
+    {
+      "name": "radar toggled off during load stays hidden",
+      "ok": true,
+      "detail": "absent"
+    },
+    {
+      "name": "alerts silent for events present at load",
+      "ok": true,
+      "detail": "0 at baseline"
+    },
+    {
+      "name": "new M7.1 quake fires an alert + toast + HUD count",
+      "ok": true,
+      "detail": "Any critical event (severity 3): M7.1 — near Temuco, Chile"
+    },
+    {
+      "name": "alert rule added from the Alerts tab and persisted",
+      "ok": true,
+      "detail": "Any critical event (severity 3), Earthquake M6+, Aircraft emergency squawk, Red Sea watch"
+    },
+    {
+      "name": "Sources tab shows proxy connected with feed list",
+      "ok": true,
+      "detail": "ProxySaveClearConnected · proxy v0.2.0 · ✓ firms ✓ acled ✓ ais ✓ cfradar ✓ opensky_auth Th"
+    },
+    {
+      "name": "no page errors in proxy mode",
+      "ok": true,
+      "detail": ""
     }
   ],
   "files": {
-    "css/app.css": "ffb186a1d88bf31086387b49b6fb199520b98748a38bb10e49a4fbb07a8bd407",
-    "index.html": "6f92660a2f07eb29df09f964807c238e362f03814968e14307766e4f49bbe3b5",
-    "js/core.js": "9ac831804640271318f73081d8ab8ef0ef207639caadcc74a2dfdd6fe9e5a250",
-    "js/countries.js": "4796e44b64763346596679faa7c2f3b42f74aea7ed356c5692e5a0baf847b1da",
+    "css/app.css": "9fdaac20e74a0a7929568db22ba5d87ce9271a469dda6cdae8ba8a230dcd12cc",
+    "index.html": "f9851c1ba1c3268ae362ac8bfffd8a01db085b18db9d291772114712ff837b42",
+    "js/alerts.js": "c6777cabbaa3345a221ac3dceef926ce6500c7b495c5831f2c26035bd1bcadf4",
+    "js/core.js": "1fd9c480541254c781572c40ed54f8064f9403b28d72c6a79d77f279aed207a1",
+    "js/countries.js": "d1f91f2258b3b7ec2a66b84e5dda150ef554f9ea467ba9255371a69adf7caaf6",
     "js/data/cities.js": "eaad620721ef6360f8599930672b2492c82d15a97fd563edecf64b7ba1dd26b8",
-    "js/layers/aviation.js": "b549393cf6a68f53012ace095fd2dcfbefe5f20e27b68111c502904d1f12abc0",
+    "js/layers/aviation.js": "9f17a0523c627dc56d2764547ae172d976ca6ad8fc6fc5ffde94071650f7709d",
     "js/layers/hazards.js": "03d99e761b10aae6c766e98bdf589a5abb925cf748c489793f83fa8865b8b6fb",
     "js/layers/intel.js": "3ffff662e8e682b1761a7970ea42a4b0ccb30aa1b50f1847a9c4f91abc4abf59",
+    "js/layers/keyed.js": "b3f47f0784167e815935bd153e549eb7f6b70b66322ab9f692bcb8573780f517",
     "js/layers/space.js": "38e2067b966049ae550a21b6719b1b81cfb0aadb63e94b805bad9fc34b6a097c",
     "js/layers/weather.js": "bdc963cca8d7079d22f507c63356a90b7d7174eee5266d03653d5d2a581c4c36",
-    "js/main.js": "d6f3e2446fcb64994bb02ed430097e53ae3d68dba1aaf28f1ef788659592b7c2"
+    "js/main.js": "b84f6e235eb7996af0f61b1160b32ec74b7ce313b747ece027f27f641f44b28c",
+    "proxy/src/ais.js": "eae2872fdae715d46ee4ad364ceda043bc47c63617e01471a1eb0d802a864c0a",
+    "proxy/src/index.js": "69247e2aaa272318e8b78e516694f687c8fac5b1929f571be6190ba37a5eebea",
+    "proxy/wrangler.toml": "34a64d6f163f0c5bb8df5bcd1f44d757b5d40e6bb591a81842120660991b94d3"
   }
 }

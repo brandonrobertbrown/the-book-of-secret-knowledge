@@ -78,11 +78,15 @@ export async function applyChoropleth(map, countries, ind) {
   let stops;
   if (meta.diverging) stops = [-5, -2, -0.5, 0.5, 2, 5]; // symmetric around 0
   else stops = [1, 2, 3, 4, 5, 6].map((i) => vals[Math.floor((i / 7) * (vals.length - 1))]); // quantiles
-  const expr = ['case', ['==', ['get', 'v'], null], 'rgba(60,60,60,0.25)', ['step', ['get', 'v'], ramp[0], ...stops.flatMap((s, i) => [s, ramp[i + 1]])]];
+  // MapLibre step stops must be strictly ascending: drop repeated quantiles (e.g. many countries at 100%).
+  const uniq = []; const cols = [ramp[0]];
+  stops.forEach((s, i) => { if (s != null && Number.isFinite(s) && (!uniq.length || s > uniq.at(-1))) { uniq.push(s); cols.push(ramp[i + 1]); } });
+  stops = uniq;
+  const expr = ['case', ['==', ['get', 'v'], null], 'rgba(60,60,60,0.25)', stops.length ? ['step', ['get', 'v'], cols[0], ...stops.flatMap((s, i) => [s, cols[i + 1]])] : cols[0]];
   map.setPaintProperty('countries-fill', 'fill-color', expr);
   map.setPaintProperty('countries-fill', 'fill-opacity', 0.6);
-  const labels = [`< ${meta.fmt(stops[0])}`, ...stops.map((s) => `≥ ${meta.fmt(s)}`)];
-  return `<div class="choro-legend">${ramp.map((c, i) => `<span><i style="background:${c}"></i>${esc(labels[i])}</span>`).join('')}<span><i style="background:rgba(60,60,60,.6)"></i>no data</span></div>`;
+  const labels = stops.length ? [`< ${meta.fmt(stops[0])}`, ...stops.map((s) => `≥ ${meta.fmt(s)}`)] : ['all values'];
+  return `<div class="choro-legend">${cols.map((c, i) => `<span><i style="background:${c}"></i>${esc(labels[i])}</span>`).join('')}<span><i style="background:rgba(60,60,60,.6)"></i>no data</span></div>`;
 }
 
 /** Country intelligence dossier: profile, indicators, live events inside borders, encyclopedia summary. */

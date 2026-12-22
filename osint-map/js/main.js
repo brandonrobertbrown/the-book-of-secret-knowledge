@@ -1,32 +1,33 @@
-import { health, onHealth, setHealth, fetchData, esc, timeAgo, isoUTC, safeUrl } from './core.js';
+import { health, onHealth, setHealth, fetchData, esc, timeAgo, isoUTC, safeUrl, proxy, probeProxy, setProxyUrl } from './core.js';
 import { earthquakes, eonet, gdacs } from './layers/hazards.js';
 import { radar, thermal, truecolor, nwsAlerts, cityWeather, airQuality } from './layers/weather.js';
 import { iss, satsVisual, satsStations, satsStarlink, aurora, terminator, fetchKp } from './layers/space.js';
 import { aircraft } from './layers/aviation.js';
 import { gdelt, ioda } from './layers/intel.js';
+import { firms, acled, ais, cfradar, shipIcon } from './layers/keyed.js';
+import { AlertEngine } from './alerts.js';
 import { loadCountries, applyChoropleth, dossier, INDICATORS } from './countries.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 // ---- Layer registry: add a module here and it appears everywhere (panel, feed, sources, export). ----
 const LAYERS = [
-  earthquakes, eonet, gdacs,
+  earthquakes, eonet, gdacs, firms,
   nwsAlerts, radar, thermal, truecolor, cityWeather,
   airQuality,
-  gdelt,
-  ioda,
+  gdelt, acled,
+  ioda, cfradar,
   aircraft,
+  ais,
   iss, satsStations, satsVisual, satsStarlink, aurora, terminator,
 ];
-const CATEGORY_ORDER = ['Natural Hazards', 'Geopolitics & Security', 'Infrastructure & Cyber', 'Aviation', 'Weather & Atmosphere', 'Environment', 'Space & Orbit'];
+const CATEGORY_ORDER = ['Natural Hazards', 'Geopolitics & Security', 'Infrastructure & Cyber', 'Aviation', 'Maritime', 'Weather & Atmosphere', 'Environment', 'Space & Orbit'];
 const byId = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
 
 // Planned sources needing keys/relays — listed in the Sources tab so the roadmap is visible.
 const ROADMAP = [
-  ['Maritime AIS vessel positions', 'aisstream.io / MarineTraffic', 'needs API key + server relay (browser connections blocked)'],
-  ['Armed-conflict events', 'ACLED / UCDP', 'needs free research API key'],
-  ['Fire detections as vectors', 'NASA FIRMS', 'needs free MAP_KEY (raster version already live)'],
-  ['Internet traffic anomalies / BGP hijacks', 'Cloudflare Radar', 'needs API token'],
+  ['Georeferenced conflict deaths (research grade)', 'UCDP GED', 'needs free API token; monthly candidate data'],
+  ['BGP hijacks / route leaks', 'Cloudflare Radar BGP, RIPE RIS Live', 'proxy route to add'],
   ['Cyber threat IOCs by geo', 'abuse.ch / GreyNoise / Shodan', 'needs keys; IP→geo enrichment'],
   ['Shipping chokepoint transits', 'IMF PortWatch', 'ArcGIS feature service, CORS to verify'],
   ['Satellite imagery change detection', 'Sentinel Hub / Copernicus', 'needs OAuth client'],
@@ -56,11 +57,12 @@ const layerData = new Map(); // id -> FeatureCollection
 const feedStore = new Map(); // id -> [items]
 const counts = new Map();
 const timers = new Map();
+const alerts = new AlertEngine({ onAlert: (a) => notify(a) });
 let countries, choroInd = prefs.choro || 'none', basemap = prefs.basemap || 'dark';
 const savePrefs = () => localStorage.setItem('osint.prefs', JSON.stringify({ enabled: [...enabled], choro: choroInd, basemap, labels: prefs.labels !== false, proj: prefs.proj || 'globe' }));
 
 // ---- Map ----
-const GROUPS = ['under', 'countries', 'raster', 'shade', 'fill', 'lines', 'points'];
+const GROUPS = ['base', 'under', 'countries', 'raster', 'shade', 'fill', 'lines', 'points'];
 const style = {
   version: 8,
   projection: { type: prefs.proj === 'mercator' ? 'mercator' : 'globe' },
@@ -80,7 +82,7 @@ const style = {
 const map = new maplibregl.Map({ container: 'map', style, center: [20, 25], zoom: 1.6, hash: true, attributionControl: { compact: true }, maxPitch: 75 });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
-window.__osint = { map, LAYERS, health, layerData, VERSION };
+window.__osint = { map, LAYERS, health, layerData, VERSION, alerts, proxy, refresh: (id) => refresh(byId[id]) };
 
 const ctx = {
   map,
@@ -120,11 +122,12 @@ async function refresh(def) {
   try {
     if (def.type === 'raster') {
       const t = await def.tiles(ctx);
+      if (!enabled.has(def.id)) return; // toggled off while metadata was loading
       const src = map.getSource(def.id);
       if (src) src.setTiles(t.tiles);
       else {
         map.addSource(def.id, { type: 'raster', tiles: t.tiles, tileSize: t.tileSize, maxzoom: t.maxzoom, attribution: t.attribution });
-        map.addLayer({ id: def.id, type: 'raster', source: def.id, paint: { 'raster-opacity': def.opacity ?? 0.8 } }, def.under ? 'end-under' : 'end-raster');
+        map.addLayer({ id: def.id, type: 'raster', source: def.id, layout: { visibility: enabled.has(def.id) ? 'visible' : 'none' }, paint: { 'raster-opacity': def.opacity ?? 0.8 } }, def.under ? 'end-under' : 'end-raster');
       }
       setHealth(def.id, { status: 'ok', lastOk: Date.now(), count: 1, url: t.tiles[0] });
       counts.set(def.id, 'tiles');
@@ -134,6 +137,7 @@ async function refresh(def) {
       map.getSource(def.id)?.setData(data);
       layerData.set(def.id, data);
       feedStore.set(def.id, feed.map((f) => ({ ...f, layer: def.id })));
+      alerts.ingest(def.id, feedStore.get(def.id));
       const n = data.features.filter((f) => f.geometry?.type !== 'MultiLineString').length;
       counts.set(def.id, n);
       setHealth(def.id, { count: n });
@@ -195,7 +199,7 @@ function renderLayerRow(def) {
   row.className = `layer ${on ? 'on' : ''} ${open ? 'open' : ''}`;
   row.innerHTML = `
     <div class="layer-main">
-      <label><input type="checkbox" ${on ? 'checked' : ''} data-toggle="${def.id}"><span class="sw" style="--c:${def.color}"></span><span class="name">${esc(def.name)}</span></label>
+      <label><input type="checkbox" ${on ? 'checked' : ''} data-toggle="${def.id}"><span class="sw" style="--c:${def.color}"></span><span class="name">${esc(def.name)}</span>${def.needs ? `<span class="key ${proxy.info?.feeds?.[def.needs] ? 'ready' : ''}" title="${proxy.info?.feeds?.[def.needs] ? 'served by your proxy' : 'needs the OSINT proxy with this provider key (Sources tab)'}">KEY</span>` : ''}</label>
       <span class="badge" title="${esc(h.error || '')}">${on ? esc(counts.get(def.id) ?? '…') : ''}</span>
       <span class="dot ${status}" title="${esc(status + (h.error ? ': ' + h.error : ''))}"></span>
       <button class="more" data-more="${def.id}" aria-label="details">▸</button>
@@ -206,7 +210,7 @@ function renderLayerRow(def) {
       ${def.configurable ? `<form class="cfg" data-cfg="${def.id}"><input name="v" value="${esc(def[def.configurable.key])}" placeholder="${esc(def.configurable.placeholder)}" aria-label="${esc(def.configurable.label)}"><button>Apply</button></form>` : ''}
       ${def.type === 'raster' ? `<label class="opacity">Opacity <input type="range" min="0" max="1" step="0.05" value="${def.opacity ?? 0.8}" data-opacity="${def.id}"></label>` : ''}
       <div class="meta">Source: ${safeUrl(def.source.home) ? `<a href="${esc(def.source.home)}" target="_blank" rel="noopener noreferrer">${esc(def.source.name)}</a>` : esc(def.source.name)}<br>
-      Refresh: every ${def.refreshMs >= 60000 ? Math.round(def.refreshMs / 60000) + ' min' : Math.round(def.refreshMs / 1000) + ' s'} · Last OK: ${timeAgo(h.lastOk)}${h.latency != null ? ` · ${h.latency} ms` : ''}${extra ? ' · ' + esc(extra) : ''}
+      Refresh: every ${def.refreshMs >= 60000 ? Math.round(def.refreshMs / 60000) + ' min' : Math.round(def.refreshMs / 1000) + ' s'} · Last OK: ${timeAgo(h.lastOk)}${h.latency != null ? ` · ${h.latency} ms` : ''}${h.via ? ` · ${esc(h.via)}` : ''}${extra ? ' · ' + esc(extra) : ''}
       ${h.error && on ? `<br><span class="warn">Error: ${esc(h.error)}</span>` : ''}${h.note ? `<br><span class="muted">${esc(h.note)}</span>` : ''}</div>
     </div>`;
 }
@@ -253,17 +257,18 @@ function renderSources() {
   const rows = [...LAYERS.map((l) => [l.id, l.source.name, l.name]), ...extras.map(([id, n]) => [id, n, '(support)'])];
   $('#sources').innerHTML = `<table class="src"><thead><tr><th></th><th>Source</th><th>Feeds</th><th>Last OK</th><th>ms</th><th>n</th></tr></thead><tbody>
     ${rows.map(([id, name, feeds]) => { const h = health.get(id) || {}; const st = h.status || (enabled.has(id) ? 'idle' : 'off');
-      return `<tr title="${esc(h.error || h.url || '')}"><td><span class="dot ${st}"></span></td><td>${esc(name)}${h.error ? `<div class="warn">${esc(h.error)}</div>` : ''}</td><td class="muted">${esc(feeds)}</td><td>${timeAgo(h.lastOk)}</td><td>${h.latency ?? ''}</td><td>${esc(h.count ?? '')}</td></tr>`; }).join('')}
+      return `<tr title="${esc(h.error || h.url || '')}"><td><span class="dot ${st}"></span></td><td>${esc(name)}${h.via === 'proxy' ? ' <span class="via">proxy</span>' : ''}${h.error ? `<div class="warn">${esc(h.error)}</div>` : ''}</td><td class="muted">${esc(feeds)}</td><td>${timeAgo(h.lastOk)}</td><td>${h.latency ?? ''}</td><td>${esc(h.count ?? '')}</td></tr>`; }).join('')}
     </tbody></table><h5>Roadmap sources (need keys or a relay)</h5><table class="src">${ROADMAP.map(([a, b, c]) => `<tr><td>◌</td><td>${esc(a)}<div class="muted">${esc(b)}</div></td><td class="muted" colspan="4">${esc(c)}</td></tr>`).join('')}</table>`;
 }
-setInterval(() => { if ($('#tab-sources').classList.contains('active')) renderSources(); LAYERS.filter((l) => enabled.has(l.id)).forEach(renderLayerRow); }, 5000);
+setInterval(() => { if ($('#tab-sources').classList.contains('active')) { renderSources(); renderProxyBox(); } LAYERS.filter((l) => enabled.has(l.id)).forEach(renderLayerRow); }, 5000);
 onHealth(() => { if ($('#tab-sources').classList.contains('active')) renderSources(); });
 
 // ---- Tabs ----
 function showTab(name) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`));
-  if (name === 'sources') renderSources();
+  if (name === 'sources') { renderSources(); renderProxyBox(); }
+  if (name === 'alerts') renderAlerts();
 }
 document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
@@ -274,6 +279,8 @@ function updateHud() {
   $('#hud-events').textContent = all.filter((f) => Date.now() - f.t < 86400000).length;
   $('#hud-critical').textContent = all.filter((f) => f.sev >= 3 && Date.now() - f.t < 86400000).length;
   $('#hud-layers').textContent = `${enabled.size}/${LAYERS.length}`;
+  $('#hud-alerts').textContent = alerts.log.length; $('#alert-count').textContent = alerts.log.length;
+  $('#hud-alerts-wrap').classList.toggle('crit', alerts.log.length > 0);
 }
 setInterval(() => { $('#clock').textContent = new Date().toISOString().slice(11, 19) + 'Z'; }, 1000);
 async function kp() {
@@ -282,7 +289,7 @@ async function kp() {
     const g = v >= 9 ? 'G5' : v >= 8 ? 'G4' : v >= 7 ? 'G3' : v >= 6 ? 'G2' : v >= 5 ? 'G1' : '';
     const el = $('#hud-kp'); el.textContent = `Kp ${v.toFixed(1)}${g ? ' ' + g : ''}`; el.className = v >= 5 ? 'hot' : v >= 4 ? 'warm' : '';
     el.title = `Planetary K-index (geomagnetic activity), ${isoUTC(t)}`;
-    if (v >= 5) feedStore.set('aurora', [{ t, title: `Geomagnetic storm ${g} (Kp ${v.toFixed(1)})`, sub: 'NOAA SWPC — aurora visible at lower latitudes; HF radio/GNSS degradation possible', lon: 0, lat: 70, sev: v >= 7 ? 3 : 2, layer: 'aurora' }]);
+    if (v >= 5) { feedStore.set('aurora', [{ t, title: `Geomagnetic storm ${g} (Kp ${v.toFixed(1)})`, sub: 'NOAA SWPC — aurora visible at lower latitudes; HF radio/GNSS degradation possible', lon: 0, lat: 70, sev: v >= 7 ? 3 : 2, layer: 'aurora' }]); alerts.ingest('kp', feedStore.get('aurora')); }
   } catch { $('#hud-kp').textContent = 'Kp —'; }
 }
 
@@ -323,6 +330,69 @@ async function openDossier(iso3) {
   map.setFilter('countries-select', ['==', ['get', 'iso3'], iso3]);
 }
 
+// ---- Proxy settings (Sources tab) ----
+function renderProxyBox() {
+  const box = $('#proxy-box'); if (!box) return;
+  if (box.contains(document.activeElement)) return; // don't clobber typing
+  const f = proxy.info?.feeds || {};
+  const state = !proxy.url ? '<span class="muted">Not set: free feeds load directly from each provider; KEY layers are unavailable.</span>'
+    : proxy.info ? `<span class="ok">Connected · proxy v${esc(proxy.info.version)}</span> · ${['firms', 'acled', 'ais', 'cfradar', 'opensky_auth'].map((k) => `<span class="${f[k] ? 'ok' : 'muted'}">${f[k] ? '✓' : '✗'} ${esc(k)}</span>`).join(' ')}`
+      : `<span class="warn">Unreachable: ${esc(proxy.error || 'not checked')}. Falling back to direct fetches.</span>`;
+  box.innerHTML = `<h5>Proxy</h5><form id="proxy-form" class="proxy-form"><input name="u" type="url" placeholder="https://osint-globe-proxy.<you>.workers.dev" value="${esc(proxy.url)}" aria-label="Proxy URL"><button>Save</button>${proxy.url ? '<button type="button" id="proxy-clear">Clear</button>' : ''}</form><div class="proxy-state">${state}</div>
+    <div class="hint">The proxy (in <code>proxy/</code>) caches every feed at the edge and holds API keys for FIRMS, ACLED, AIS and Cloudflare Radar. See README.</div>`;
+  $('#proxy-form').onsubmit = async (e) => { e.preventDefault(); await applyProxy(e.target.u.value); };
+  const clr = $('#proxy-clear'); if (clr) clr.onclick = () => applyProxy('');
+}
+async function applyProxy(u) {
+  setProxyUrl(u); document.activeElement?.blur?.();
+  if (proxy.url) await probeProxy();
+  renderProxyBox(); LAYERS.forEach(renderLayerRow);
+  for (const def of LAYERS) if (enabled.has(def.id)) refresh(def);
+}
+
+// ---- Alerts ----
+const SEV_NAME = ['info', 'low', 'elevated', 'critical'];
+function notify(a) {
+  updateHud();
+  const t = document.createElement('div'); t.className = `toast sev${a.item.sev ?? 0}`;
+  t.innerHTML = `<b>${esc(a.rule)}</b><div>${esc(a.item.title)}</div>`;
+  t.onclick = () => { map.flyTo({ center: [a.item.lon, a.item.lat], zoom: Math.max(map.getZoom(), 5) }); t.remove(); };
+  $('#toasts').prepend(t); setTimeout(() => t.remove(), 12000);
+  while ($('#toasts').children.length > 4) $('#toasts').lastChild.remove();
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try { new Notification(`OSINT Globe — ${a.rule}`, { body: a.item.title, tag: `${a.item.layer}:${a.item.title}` }); } catch { /* unsupported */ }
+  }
+  if ($('#tab-alerts').classList.contains('active')) renderAlerts();
+}
+function renderAlerts() {
+  const box = $('#alerts'); if (box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  box.innerHTML = `<h5>Rules <span class="muted">(run in this browser on every refresh; new events only)</span></h5>
+    <ul class="rules">${alerts.rules.map((r) => `<li><label><input type="checkbox" data-rule="${esc(r.id)}" ${r.on ? 'checked' : ''}> ${esc(r.name)}</label>
+      <span class="muted">${r.layer === '*' ? 'all layers' : esc(byId[r.layer]?.name || r.layer)} · sev ≥ ${esc(SEV_NAME[r.minSev] || r.minSev)}${r.keyword ? ` · /${esc(r.keyword)}/` : ''}${r.near ? ` · ≤ ${esc(r.near.km)} km of ${esc(r.near.lat.toFixed(2))}, ${esc(r.near.lon.toFixed(2))}` : ''}</span>
+      <button class="x" data-del="${esc(r.id)}" aria-label="delete rule">✕</button></li>`).join('')}</ul>
+    <form id="rule-form" class="rule-form">
+      <input name="name" placeholder="Rule name" required>
+      <select name="layer"><option value="*">Any layer</option>${LAYERS.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select>
+      <select name="sev">${SEV_NAME.map((n, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>severity ≥ ${n}</option>`).join('')}</select>
+      <input name="kw" placeholder="Keyword or regex (optional)">
+      <label class="near"><input type="checkbox" name="near"> within <input name="km" type="number" min="1" value="500" style="width:70px"> km of current map centre</label>
+      <button>Add rule</button></form>
+    <div class="notif">Desktop notifications: <b>${esc(perm)}</b>${perm === 'default' ? ' <button id="notif-ask">Enable</button>' : ''} <span class="muted">(shown while this tab is in the background)</span></div>
+    <h5>Fired (${alerts.log.length})</h5><ul class="alert-log">${alerts.log.length ? alerts.log.map((a, i) => `<li data-ai="${i}" style="--c:${SEV_COL[a.item.sev] || SEV_COL[0]}"><div class="ft"><span class="tag">${esc(a.rule)}</span><time>${timeAgo(a.at)}</time></div><div class="ftitle">${esc(a.item.title)}</div></li>`).join('') : '<li class="empty">Nothing yet. Alerts fire on events that appear after the page loaded.</li>'}</ul>`;
+  $('#rule-form').onsubmit = (e) => {
+    e.preventDefault(); const f = e.target; const c = map.getCenter();
+    alerts.add({ name: f.name.value.trim(), layer: f.layer.value, minSev: +f.sev.value, keyword: f.kw.value.trim(), near: f.near.checked ? { lat: c.lat, lon: c.lng, km: Math.max(1, +f.km.value || 500) } : null });
+    renderAlerts();
+  };
+  const ask = $('#notif-ask'); if (ask) ask.onclick = async () => { await Notification.requestPermission(); renderAlerts(); };
+  box.onclick = (e) => {
+    const del = e.target.dataset?.del; if (del) { alerts.remove(del); renderAlerts(); return; }
+    const li = e.target.closest('li[data-ai]'); if (li) { const a = alerts.log[+li.dataset.ai]; map.flyTo({ center: [a.item.lon, a.item.lat], zoom: Math.max(map.getZoom(), 5) }); }
+  };
+  box.onchange = (e) => { const id = e.target.dataset?.rule; if (id) alerts.toggle(id, e.target.checked); };
+}
+
 // ---- Toolbar ----
 function buildToolbar() {
   const bm = $('#basemap'); bm.innerHTML = Object.entries(BASEMAPS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join(''); bm.value = basemap;
@@ -330,7 +400,7 @@ function buildToolbar() {
     basemap = bm.value; const b = BASEMAPS[basemap];
     map.removeLayer('base'); map.removeSource('base');
     map.addSource('base', { type: 'raster', tiles: b.tiles, tileSize: b.size, attribution: b.attr, maxzoom: b.maxzoom || 19 });
-    map.addLayer({ id: 'base', type: 'raster', source: 'base' }, 'end-under'); savePrefs();
+    map.addLayer({ id: 'base', type: 'raster', source: 'base' }, 'end-base'); savePrefs(); // stays below true-color underlays
   };
   const rg = $('#region'); rg.innerHTML = '<option value="">Jump to region…</option>' + Object.entries(REGIONS).map(([k, v]) => `<option ${v ? '' : 'disabled'}>${esc(k)}</option>`).join('');
   rg.onchange = () => { const b = REGIONS[rg.value]; if (b) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 1800 }); rg.value = ''; };
@@ -371,6 +441,8 @@ function exportSnapshot() {
 buildPanel(); buildToolbar();
 map.on('load', async () => {
   map.addImage('plane', planeIcon(), { sdf: true });
+  map.addImage('ship', shipIcon(), { sdf: true });
+  if (proxy.url) await probeProxy();
   // Ordered creation so layer stacking is deterministic.
   for (const def of LAYERS) if (def.type !== 'raster') ensureLayer(def);
   for (const def of LAYERS) setVisible(def, false);

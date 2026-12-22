@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OSINT Globe v0.1 — live world situation map</title>
+  <title>OSINT Globe v0.2 — live world situation map</title>
   <meta name="description" content="Interactive globe fusing live open-source data: earthquakes, disasters, news events, internet outages, aircraft, satellites, weather, air quality and country indicators.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='none' stroke='%2300e5ff' stroke-width='2'/><path d='M3 16h26M16 3c-5 6-5 20 0 26M16 3c5 6 5 20 0 26' stroke='%2300e5ff' fill='none'/></svg>">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
@@ -12,7 +12,7 @@
 </head>
 <body>
   <header id="top">
-    <div class="brand"><button id="collapse-left" title="Toggle layers panel">☰</button><span class="logo">◉</span> OSINT&nbsp;GLOBE <span class="ver">v0.1</span></div>
+    <div class="brand"><button id="collapse-left" title="Toggle layers panel">☰</button><span class="logo">◉</span> OSINT&nbsp;GLOBE <span class="ver">v0.2</span></div>
     <form id="search" role="search"><input id="q" placeholder="Search place or lat,lon  ( / )" autocomplete="off"></form>
     <div class="tools">
       <select id="region" aria-label="Jump to region"></select>
@@ -27,6 +27,7 @@
       <span title="Critical events (24h)" class="crit">CRIT <b id="hud-critical">0</b></span>
       <span title="Active layers">LYR <b id="hud-layers">0</b></span>
       <span id="hud-kp">Kp …</span>
+      <span title="Alerts fired this session (see Alerts tab)" id="hud-alerts-wrap">ALR <b id="hud-alerts">0</b></span>
       <span id="clock">--:--:--Z</span>
       <button id="collapse-right" title="Toggle intel panel">▤</button>
     </div>
@@ -39,7 +40,7 @@
   <main id="map"></main>
 
   <aside id="right">
-    <nav class="tabs"><button data-tab="feed" class="active">Live feed <span id="feed-count">0</span></button><button data-tab="dossier">Dossier</button><button data-tab="sources">Sources</button></nav>
+    <nav class="tabs"><button data-tab="feed" class="active">Live feed <span id="feed-count">0</span></button><button data-tab="dossier">Dossier</button><button data-tab="alerts">Alerts <span id="alert-count">0</span></button><button data-tab="sources">Sources</button></nav>
     <section class="tab active" id="tab-feed">
       <div class="feed-filters">
         <input id="feed-q" placeholder="Filter feed…">
@@ -49,11 +50,13 @@
       <ul id="feed"></ul>
     </section>
     <section class="tab" id="tab-dossier"><div id="dossier"><p class="muted">Click any country on the map to compile a dossier: profile, World Bank indicators, live events inside its borders, encyclopedia summary and pivot links.</p></div></section>
-    <section class="tab" id="tab-sources"><div id="sources"></div></section>
+    <section class="tab" id="tab-alerts"><div id="alerts"></div></section>
+    <section class="tab" id="tab-sources"><div id="proxy-box"></div><div id="sources"></div></section>
   </aside>
 
   <div id="coords"></div>
   <div id="boot">Initialising sensors…</div>
   <script type="module" src="js/main.js"></script>
+  <div id="toasts" aria-live="polite"></div>
 </body>
 </html>
